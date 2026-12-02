@@ -1389,9 +1389,23 @@ a.block-button {
 }
 
 .safety-ratio div {
-  padding: 10px 12px;
+  --tone: var(--color-accent);
+  position: relative;
+  overflow: hidden;
+  padding: 10px 12px 10px 16px;
   border-radius: 12px;
-  background: var(--color-info-bg);
+  background: color-mix(in srgb, var(--tone) 12%, var(--color-bg));
+}
+
+/* 지도 구간 색과 같은 색 띠 */
+.safety-ratio div::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 4px;
+  background: var(--tone);
 }
 
 .safety-ratio dt {
@@ -1401,8 +1415,22 @@ a.block-button {
 
 .safety-ratio dd {
   margin: 2px 0 0;
+  color: color-mix(in srgb, var(--tone) 80%, var(--color-text));
   font-size: 17px;
   font-weight: 700;
+}
+
+.safety-ratio-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+}
+
+.safety-ratio-bar span {
+  flex-basis: 0;
+  min-width: 4px;
 }
 
 .safety-toggle {
