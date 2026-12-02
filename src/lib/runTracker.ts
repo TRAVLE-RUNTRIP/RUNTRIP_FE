@@ -2,7 +2,7 @@
 // 기록은 기기(localStorage)에 계속 저장해서 새로고침·앱 종료 뒤에도 이어가거나 완료 화면(#8)에서 쓸 수 있어요.
 import type { Course, LatLng, PathPoint, RunType, SaveRunRequest } from '../api/types'
 import { PATHS } from '../routes/paths'
-import { distanceM } from './geo'
+import { distanceM, pathLengthM, pointAlong } from './geo'
 import type { GeoSample } from './useGeoWatch'
 
 /** 정확도가 이 값(m)보다 나쁜 위치는 거리 계산에서 빼요 (#2 실측). */
@@ -23,6 +23,20 @@ export type RunStatus = 'running' | 'paused' | 'finished'
 /** 러닝 화면에서 쓰는 코스 정보 (API 9 응답 중 필요한 것만). saved는 #8 완료 화면의 체크박스에 써요. */
 export type RunCourse = Pick<Course, 'courseId' | 'name' | 'type' | 'distanceKm' | 'start' | 'end' | 'path' | 'places'> & {
   saved?: boolean
+}
+
+/**
+ * 시연용 시뮬레이션 (#12 준비). GPS 대신 코스 경로를 따라 정한 페이스로 움직여요.
+ * speed배로 시계를 빠르게 돌려서 30분 러닝을 3분(10배)에 보여줄 수 있어요. 기록의 시간·페이스는 30분짜리처럼 정상으로 보여요.
+ */
+export interface RunSim {
+  /** 평균 페이스 (초/km) */
+  paceSec: number
+  /** 배속 (1, 5, 10, 20) */
+  speed: number
+  /** 시뮬 시계 기준점: 실제 시각 anchorRealMs일 때 시뮬 시각은 anchorSimMs */
+  anchorRealMs: number
+  anchorSimMs: number
 }
 
 export interface RunDraft {
@@ -48,6 +62,8 @@ export interface RunDraft {
   visitedPlaceIds: string[]
   /** 마지막으로 기기에 저장한 시각. 앱이 꺼졌다 켜졌을 때 끊긴 시간을 빼는 데 써요. */
   updatedAtMs: number
+  /** 시뮬레이션이면 있어요. 기록 안의 시각은 모두 시뮬 시계 기준이에요. */
+  sim?: RunSim | null
 }
 
 function newRunId(): string {
@@ -60,8 +76,14 @@ function newRunId(): string {
   return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`
 }
 
-export function createDraft(type: RunType, course: RunCourse | null, now: number): RunDraft {
+export function createDraft(
+  type: RunType,
+  course: RunCourse | null,
+  now: number,
+  sim?: Pick<RunSim, 'paceSec' | 'speed'> | null,
+): RunDraft {
   return {
+    sim: sim ? { ...sim, anchorRealMs: now, anchorSimMs: now } : null,
     version: 1,
     runId: newRunId(),
     type,
@@ -95,7 +117,9 @@ export function addSample(d: RunDraft, s: GeoSample): RunDraft {
   const last = d.lastPoint
 
   // 측정 시작·다시 시작 직후, 또는 위치가 오래 끊긴 뒤: 새 구간을 시작해요.
-  if (!last || s.timestamp - last.t > GAP_SPLIT_MS) {
+  // 시뮬은 시계가 빨라서 위치 사이 간격도 배속만큼 길어요. 그만큼 늘려서 봐요.
+  const gapMs = GAP_SPLIT_MS * (d.sim?.speed ?? 1)
+  if (!last || s.timestamp - last.t > gapMs) {
     return {
       ...d,
       segments: [...d.segments, [point]],
@@ -183,6 +207,32 @@ export function nextPlace(d: RunDraft) {
 }
 
 export const routePointOf = (p: { routeLat: number; routeLng: number }): LatLng => ({ lat: p.routeLat, lng: p.routeLng })
+
+// ---- 시뮬레이션 ----
+
+/** 이 기록의 지금 시각. 시뮬이면 배속만큼 빨리 가는 시계예요. */
+export function runNow(d: RunDraft): number {
+  const now = Date.now()
+  if (!d.sim) return now
+  return d.sim.anchorSimMs + (now - d.sim.anchorRealMs) * d.sim.speed
+}
+
+/** 시뮬 위치: 측정한 시간 × 페이스만큼 코스 경로를 따라간 지점. 멈춰 있으면 그 자리예요. */
+export function simSample(d: RunDraft, now: number): GeoSample | null {
+  if (!d.sim || !d.course || d.course.path.length < 2) return null
+  const points = d.course.path.map(([lat, lng]) => ({ lat, lng }))
+  const metersPerSec = 1000 / d.sim.paceSec
+  const travelled = (elapsedMsAt(d, now) / 1000) * metersPerSec
+  const here = pointAlong(points, travelled)
+  return { ...here, accuracy: 5, speed: metersPerSec, timestamp: now }
+}
+
+/** 시뮬이 코스 끝까지 갔는지 */
+export function simFinished(d: RunDraft, now: number): boolean {
+  if (!d.sim || !d.course) return false
+  const length = pathLengthM(d.course.path.map(([lat, lng]) => ({ lat, lng })))
+  return (elapsedMsAt(d, now) / 1000) * (1000 / d.sim.paceSec) >= length
+}
 
 // ---- 기기 저장 ----
 

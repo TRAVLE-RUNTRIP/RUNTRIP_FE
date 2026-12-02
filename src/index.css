@@ -1389,9 +1389,23 @@ a.block-button {
 }
 
 .safety-ratio div {
-  padding: 10px 12px;
+  --tone: var(--color-accent);
+  position: relative;
+  overflow: hidden;
+  padding: 10px 12px 10px 16px;
   border-radius: 12px;
-  background: var(--color-info-bg);
+  background: color-mix(in srgb, var(--tone) 12%, var(--color-bg));
+}
+
+/* 지도 구간 색과 같은 색 띠 */
+.safety-ratio div::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 4px;
+  background: var(--tone);
 }
 
 .safety-ratio dt {
@@ -1401,8 +1415,22 @@ a.block-button {
 
 .safety-ratio dd {
   margin: 2px 0 0;
+  color: color-mix(in srgb, var(--tone) 80%, var(--color-text));
   font-size: 17px;
   font-weight: 700;
+}
+
+.safety-ratio-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+}
+
+.safety-ratio-bar span {
+  flex-basis: 0;
+  min-width: 4px;
 }
 
 .safety-toggle {
@@ -2192,4 +2220,98 @@ a.block-button {
   font-family: var(--font-number);
   font-size: 18px;
   font-weight: 700;
+}
+
+/* 시연용 코스 시뮬레이션 */
+.button-trio {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1.6fr;
+  gap: 8px;
+}
+
+.button-trio .block-button {
+  padding: 0 8px;
+  font-size: 16px;
+}
+
+.sim-desc {
+  margin: -4px 0 0;
+}
+
+.sim-field h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.sim-pace {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+}
+
+.sim-step {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 50%;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.sim-pace-value {
+  display: flex;
+  gap: 4px;
+  align-items: baseline;
+  min-width: 140px;
+  justify-content: center;
+}
+
+.sim-pace-value .number {
+  font-family: var(--font-number);
+  font-size: 40px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.sim-pace-unit {
+  color: var(--color-muted);
+  font-size: 15px;
+}
+
+.sim-range {
+  width: 100%;
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  accent-color: var(--color-accent);
+}
+
+.sim-speeds {
+  grid-template-columns: repeat(4, 1fr);
+  margin-top: 0;
+}
+
+.sim-summary {
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.countdown-sim {
+  margin: -8px 0 0;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.run-badge-sim {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
 }

@@ -2,10 +2,15 @@
 // 조언만 하고 경로는 바꾸지 않아요. 점수·등급·안내 문구는 서버(/safety)가 준 그대로 보여줘요.
 import { useState } from 'react'
 import type { Safety } from '../api/types'
-import { percent } from '../lib/safety'
+import { percent, safetyGradeColor } from '../lib/safety'
 
 /** 안내 문구가 많을 때 처음에 보여줄 개수 (실제 코스에서 7개까지 나와요) */
 const WARNINGS_PREVIEW = 3
+
+// 비율 칸·막대는 지도 구간 색과 같은 색을 써요. 보안등 자료로 확인한 부분은 가로등 구간 초록, 큰길이라 추정한 부분은 큰길 구간 파랑.
+const COVERAGE_COLOR = safetyGradeColor('많음')
+const ESTIMATED_COLOR = safetyGradeColor('큰길(조명 추정)')
+const UNKNOWN_COLOR = safetyGradeColor('자료없음')
 
 const LEVEL_CLASS: Record<NonNullable<Safety['level']>, string> = {
   좋음: 'safety-level-good',
@@ -60,15 +65,16 @@ export function SafetySection({ safety, showSegments, onToggleSegments, onRegene
       </div>
 
       <dl className="safety-ratio">
-        <div>
+        <div style={{ ['--tone' as string]: COVERAGE_COLOR }}>
           <dt>보안등으로 확인</dt>
           <dd className="number">{percent(safety.coverage)}</dd>
         </div>
-        <div>
+        <div style={{ ['--tone' as string]: ESTIMATED_COLOR }}>
           <dt>큰길이라 조명 추정</dt>
           <dd className="number">{percent(safety.estimated)}</dd>
         </div>
       </dl>
+      <RatioBar coverage={safety.coverage} estimated={safety.estimated} />
 
       {safety.segments.length > 0 && (
         <button type="button" className="safety-toggle" aria-pressed={showSegments} onClick={onToggleSegments}>
@@ -97,5 +103,20 @@ export function SafetySection({ safety, showSegments, onToggleSegments, onRegene
 
       <p className="safety-note">공공데이터 기반 참고용 지수</p>
     </section>
+  )
+}
+
+/** 확인·추정 비율 막대. 둘을 합해 100%가 안 되면 남은 부분은 자료 없음(회색)으로 채워요. */
+function RatioBar({ coverage, estimated }: { coverage: number; estimated: number }) {
+  const clamp = (n: number) => Math.min(Math.max(n, 0), 1)
+  const c = clamp(coverage)
+  const e = Math.min(clamp(estimated), 1 - c)
+  const rest = 1 - c - e
+  return (
+    <div className="safety-ratio-bar" aria-hidden="true">
+      {c > 0 && <span style={{ flexGrow: c, background: COVERAGE_COLOR }} />}
+      {e > 0 && <span style={{ flexGrow: e, background: ESTIMATED_COLOR }} />}
+      {rest > 0.005 && <span style={{ flexGrow: rest, background: UNKNOWN_COLOR }} />}
+    </div>
   )
 }
