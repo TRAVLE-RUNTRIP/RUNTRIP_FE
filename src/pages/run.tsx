@@ -31,11 +31,15 @@ import {
   pauseRun,
   pointCount,
   resumeRun,
+  runNow,
+  simFinished,
+  simSample,
   routePointOf,
   saveDraft,
   toSaveRunRequest,
   type RunCourse,
   type RunDraft,
+  type RunSim,
 } from '../lib/runTracker'
 import { useGeoWatch, type GeoError, type GeoSample } from '../lib/useGeoWatch'
 import { useWakeLock } from '../lib/useWakeLock'
@@ -45,6 +49,8 @@ import { PATHS, PLACE_CARD_PARAM } from '../routes/paths'
 export interface RunEntryState {
   type: RunType
   courseId?: number
+  /** 시연용 시뮬레이션 (GPS 대신 코스를 따라 이 페이스로 달려요) */
+  sim?: Pick<RunSim, 'paceSec' | 'speed'>
 }
 
 /** 출발점에서 이보다 멀면 거리를 알려줘요 (시작은 막지 않아요, F-11). 기능명세서에 값이 없어 임시로 정했어요. */
@@ -111,9 +117,11 @@ function Countdown({ entry }: { entry: RunEntryState }) {
     if (!isCourse) setFakeRoute(null)
   }, [isCourse])
 
+  const sim = isCourse ? entry.sim : undefined
   const ready = !isCourse || course !== null
-  const { error: geoError } = useGeoWatch(ready, setSample)
-  const gpsOk = sample !== null && sample.accuracy <= ACCURACY_LIMIT_M
+  // 시뮬은 GPS를 쓰지 않아서 코스만 불러오면 바로 세요.
+  const { error: geoError } = useGeoWatch(ready && !sim, setSample)
+  const gpsOk = sim ? ready : sample !== null && sample.accuracy <= ACCURACY_LIMIT_M
 
   // F-10: GPS가 잡히면 3·2·1을 세고 시작해요.
   useEffect(() => {
@@ -123,16 +131,16 @@ function Countdown({ entry }: { entry: RunEntryState }) {
   useEffect(() => {
     if (count === null) return
     if (count === 0) {
-      saveDraft(createDraft(entry.type, course, Date.now()))
+      saveDraft(createDraft(entry.type, course, Date.now(), sim))
       navigate(PATHS.run, { replace: true })
       return
     }
     const id = window.setTimeout(() => setCount(count - 1), 1000)
     return () => window.clearTimeout(id)
-  }, [count, course, entry.type, navigate])
+  }, [count, course, entry.type, navigate, sim])
 
   const cancel = () => navigate(-1)
-  const block = geoError ? GEO_BLOCK_TEXT[geoError] : undefined
+  const block = geoError && !sim ? GEO_BLOCK_TEXT[geoError] : undefined
 
   if (courseError || block) {
     return (
@@ -159,6 +167,11 @@ function Countdown({ entry }: { entry: RunEntryState }) {
     <section className="countdown">
       <div className="countdown-body">
         <p className="countdown-title">{isCourse ? (course?.name ?? '코스 러닝') : '자유 러닝'}</p>
+        {sim && (
+          <p className="countdown-sim">
+            시뮬레이션 · 평균 {formatPace(sim.paceSec)}/km · {sim.speed}배속
+          </p>
+        )}
         {count !== null ? (
           <div className="countdown-number" aria-live="assertive">
             {count === 0 ? '' : count}
@@ -180,7 +193,7 @@ function Countdown({ entry }: { entry: RunEntryState }) {
             <span>출발점에서 {formatMeters(farM)} 떨어져 있어요. 여기서 시작해도 기록은 돼요.</span>
           </p>
         )}
-        {geoError && !block && <p className="field-error">위치를 아직 받지 못했어요. 잠시만 기다려 주세요.</p>}
+        {geoError && !block && !sim && <p className="field-error">위치를 아직 받지 못했어요. 잠시만 기다려 주세요.</p>}
       </div>
       <div className="bottom-action">
         <button type="button" className="secondary block-button" onClick={cancel}>
@@ -198,7 +211,7 @@ export function RunPage() {
   const initial = useMemo(() => {
     const d = loadDraft()
     if (!d || d.status === 'finished') return { draft: d, interrupted: false }
-    const stale = d.status === 'running' && Date.now() - d.updatedAtMs > GAP_SPLIT_MS
+    const stale = d.status === 'running' && runNow(d) - d.updatedAtMs > GAP_SPLIT_MS * (d.sim?.speed ?? 1)
     return { draft: stale ? interruptRun(d) : d, interrupted: stale }
   }, [])
 
@@ -213,7 +226,7 @@ function RunTracking({ initial, interrupted }: { initial: RunDraft; interrupted:
   const [draft, setDraft] = useState(initial)
   const draftRef = useRef(initial)
   const [current, setCurrent] = useState<GeoSample | null>(null)
-  const [now, setNow] = useState(() => Date.now())
+  const [now, setNow] = useState(() => runNow(initial))
   const [follow, setFollow] = useState(true)
   const [recenterKey, setRecenterKey] = useState(0)
   const [notice, setNotice] = useState<string | null>(
@@ -250,21 +263,45 @@ function RunTracking({ initial, interrupted }: { initial: RunDraft; interrupted:
     },
     [commit, openCard],
   )
-  const { error: geoError } = useGeoWatch(true, onSample)
+  /** 다시 시작. 시뮬은 멈춘 자리 위치를 바로 넣어서 다음 위치까지의 거리가 빠지지 않게 해요. */
+  const resume = useCallback(
+    (d: RunDraft) => {
+      const t = runNow(d)
+      const next = resumeRun(d, t)
+      commit(next)
+      const at = simSample(next, t)
+      if (at) onSample(at)
+    },
+    [commit, onSample],
+  )
+
+  const isSim = !!initial.sim
+  const { error: geoError } = useGeoWatch(!isSim, onSample)
   useWakeLock(true)
 
   // 시간 표시. 측정 중에는 마지막 저장 시각도 갱신해 앱이 꺼졌을 때 끊긴 시간을 정확히 빼요.
   useEffect(() => {
     const id = window.setInterval(() => {
-      const t = Date.now()
+      const t = runNow(draftRef.current)
       setNow(t)
+      // 시뮬은 GPS 대신 1초마다 코스를 따라간 위치를 넣어요.
+      const simulated = simSample(draftRef.current, t)
+      if (simulated) {
+        onSample(simulated)
+        // 코스 끝에 닿으면 시간이 더 흘러 페이스가 느려지지 않게 멈추고 알려줘요 (종료는 직접 눌러요).
+        const d = draftRef.current
+        if (d.status === 'running' && simFinished(d, t)) {
+          commit(pauseRun(d, t))
+          setNotice('코스를 다 달렸어요. 종료 버튼을 길게 눌러 마쳐 주세요')
+        }
+      }
       if (draftRef.current.status === 'running') {
         draftRef.current = { ...draftRef.current, updatedAtMs: t }
         saveDraft(draftRef.current)
       }
     }, 1000)
     return () => window.clearInterval(id)
-  }, [])
+  }, [onSample, commit])
 
   // F-12: 화면이 꺼지거나 다른 앱으로 가면 자동 일시정지, 돌아오면 안내하고 이어서 측정해요 (끊긴 구간은 제외).
   useEffect(() => {
@@ -273,17 +310,17 @@ function RunTracking({ initial, interrupted }: { initial: RunDraft; interrupted:
       if (document.visibilityState === 'hidden') {
         if (d.status === 'running') {
           autoPaused.current = true
-          commit(pauseRun(d, Date.now()))
+          commit(pauseRun(d, runNow(d)))
         }
       } else if (autoPaused.current) {
         autoPaused.current = false
-        commit(resumeRun(d, Date.now()))
+        resume(d)
         setNotice('화면이 꺼진 동안은 기록하지 않았어요. 이어서 측정해요')
       }
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => document.removeEventListener('visibilitychange', onVisibility)
-  }, [commit])
+  }, [commit, resume])
 
   useEffect(() => {
     if (!notice) return
@@ -294,7 +331,8 @@ function RunTracking({ initial, interrupted }: { initial: RunDraft; interrupted:
   const togglePause = () => {
     autoPaused.current = false
     const d = draftRef.current
-    commit(d.status === 'running' ? pauseRun(d, Date.now()) : resumeRun(d, Date.now()))
+    if (d.status === 'running') commit(pauseRun(d, runNow(d)))
+    else resume(d)
     setNotice(null)
   }
 
@@ -304,7 +342,7 @@ function RunTracking({ initial, interrupted }: { initial: RunDraft; interrupted:
   }
 
   const end = () => {
-    commit(finishRun(draftRef.current, Date.now()))
+    commit(finishRun(draftRef.current, runNow(draftRef.current)))
     navigate(PATHS.runComplete, { replace: true })
   }
 
@@ -327,6 +365,7 @@ function RunTracking({ initial, interrupted }: { initial: RunDraft; interrupted:
         />
         <div className="run-top">
           <span className="run-title">{course ? course.name : '자유 러닝'}</span>
+          {draft.sim && <span className="run-badge run-badge-sim">시뮬 ×{draft.sim.speed}</span>}
           {!running && <span className="run-badge">일시정지</span>}
         </div>
         {(notice || geoError || weakGps) && (

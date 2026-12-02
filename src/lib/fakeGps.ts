@@ -2,7 +2,7 @@
 // `npm run dev`에서만 주소에 ?fakegps 를 붙여 열면 코스 경로(없으면 시청 앞 원)를 따라 약 6분/km로 달려요.
 // ?fakegps=off 로 끄고, 배포 빌드에는 들어가지 않아요.
 import type { LatLng } from '../api/types'
-import { distanceM } from './geo'
+import { pathLengthM, pointAlong } from './geo'
 import type { GeoSample } from './useGeoWatch'
 
 const FLAG_KEY = 'runtrip:fake-gps'
@@ -40,31 +40,15 @@ function defaultRoute(): LatLng[] {
   })
 }
 
-function pointAt(points: LatLng[], meters: number): LatLng {
-  let left = meters
-  for (let i = 1; i < points.length; i++) {
-    const seg = distanceM(points[i - 1], points[i])
-    if (left <= seg) {
-      const k = seg === 0 ? 0 : left / seg
-      return {
-        lat: points[i - 1].lat + (points[i].lat - points[i - 1].lat) * k,
-        lng: points[i - 1].lng + (points[i].lng - points[i - 1].lng) * k,
-      }
-    }
-    left -= seg
-  }
-  return points[points.length - 1]
-}
-
 /** watchPosition 대신 1초마다 가짜 위치를 보내요. 돌려준 함수로 멈춰요. */
 export function startFakeWatch(onSample: (s: GeoSample) => void): () => void {
   const points = route ?? defaultRoute()
-  const total = points.slice(1).reduce((sum, p, i) => sum + distanceM(points[i], p), 0)
+  const total = pathLengthM(points)
   const started = Date.now()
   const tick = () => {
     const now = Date.now()
     const travelled = ((now - started) / 1000) * SPEED_MPS
-    const here = pointAt(points, total > 0 ? travelled % total : 0)
+    const here = pointAlong(points, total > 0 ? travelled % total : 0)
     onSample({ ...here, accuracy: 6 + Math.random() * 4, speed: SPEED_MPS, timestamp: now })
   }
   tick()

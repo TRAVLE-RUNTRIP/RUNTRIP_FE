@@ -1,6 +1,6 @@
 // M-11 생성 중·실패, M-12 코스 결과 (#5, 기능명세서 F-03·F-04·F-07·F-09). 추천 이유·장소 카드는 #6(F-05·F-08), 안전 조언은 #11(F-06).
 // M-00 홈은 home.tsx, M-10 조건 입력은 courseNew.tsx
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ApiError } from '../api/client'
 import { api } from '../api/endpoints'
@@ -9,6 +9,7 @@ import backIcon from '../assets/icons/back.svg'
 import chevronRightIcon from '../assets/icons/chevron-right.svg'
 import { PlaceCard, placeCardSearch } from '../components/PlaceCard'
 import { SafetySection } from '../components/SafetySection'
+import { SimSheet } from '../components/SimSheet'
 import { useCourseReasons, type ReasonStatus } from '../lib/useCourseReasons'
 import { CourseMap } from '../map/CourseMap'
 import { PATHS, toCourseResult } from '../routes/paths'
@@ -255,6 +256,9 @@ export function CourseResultPage() {
   // F-05: 결과가 뜬 뒤 추천 이유를 이어서 받아요.
   const { places, status: reasonStatus } = useCourseReasons(course)
   const [saving, setSaving] = useState(false)
+  // 시연용 코스 시뮬레이션 설정 시트
+  const [simOpen, setSimOpen] = useState(false)
+  const closeSim = useCallback(() => setSimOpen(false), [])
   const [saveError, setSaveError] = useState<string | null>(null)
   // F-06: [구간 색 보기]를 켜면 지도 경로선을 안전 등급 색으로 바꿔요.
   const [showSafety, setShowSafety] = useState(false)
@@ -400,14 +404,25 @@ export function CourseResultPage() {
         )}
       </div>
 
-      <div className="bottom-action button-pair">
+      <div className="bottom-action button-trio">
         <button type="button" className="secondary block-button" onClick={() => void save()} disabled={saving || course.saved}>
           {course.saved ? '저장됨' : saving ? '저장 중…' : '저장'}
+        </button>
+        <button type="button" className="secondary block-button" onClick={() => setSimOpen(true)}>
+          코스 시뮬
         </button>
         <Link className="primary block-button" to={PATHS.runCountdown} state={runState}>
           바로 시작
         </Link>
       </div>
+
+      {simOpen && (
+        <SimSheet
+          distanceKm={course.distanceKm}
+          onClose={closeSim}
+          onStart={(sim) => navigate(PATHS.runCountdown, { state: { ...runState, sim } satisfies RunEntryState })}
+        />
+      )}
 
       <PlaceCard places={places} reasonStatus={reasonStatus} />
     </section>
