@@ -57,51 +57,107 @@ function endpointPills(start: LatLng, end: LatLng, type: CourseType) {
       ]
 }
 
-/** 화살표 간격. 긴 코스는 화살표가 너무 많지 않게 간격을 늘려요(최대 약 60개). */
-const ARROW_GAP_M = 150
-const MAX_ARROWS = 60
+/** 화살표 간격. 배지가 촘촘하면 지도가 지저분해서 250m마다, 긴 코스는 간격을 늘려 최대 약 24개. */
+const ARROW_GAP_M = 250
+const MAX_ARROWS = 24
+/** 이 거리(m) 안에 경로의 다른 부분이 지나가면 "같은 길을 두 번 지나는 곳"으로 봐요 (왕복 구간·교차로). */
+const OVERLAP_M = 20
+/** 바로 앞뒤 구간은 겹침 검사에서 빼요. 굽은 길이 자기 자신과 겹쳐 보이지 않게요. */
+const OVERLAP_SKIP_M = 80
+
+interface DirectionArrow {
+  at: LatLng
+  /** 화면 기준 각도 (북쪽 = 0, 시계 방향) */
+  deg: number
+  /** 같은 길을 두 번 지나는 곳이면 true → 진행 방향 오른쪽으로 비켜 그려요 */
+  shifted: boolean
+}
+
+/** 위도·경도를 이 코스 근처 평면(m)으로 바꿔요. 짧은 거리라 이 정도면 충분해요. */
+function toMeters(origin: LatLng) {
+  const kx = 111_320 * Math.cos((origin.lat * Math.PI) / 180)
+  return (p: LatLng) => ({ x: (p.lng - origin.lng) * kx, y: (p.lat - origin.lat) * 110_540 })
+}
+
+/** 점 p에서 선분 ab까지 거리 (m 평면) */
+function pointToSegment(p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const len2 = dx * dx + dy * dy
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2))
+  return Math.hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t))
+}
 
 /**
  * 경로선을 따라 일정 거리마다 진행 방향 화살표 위치와 각도를 구해요.
  * 각도는 화면 기준(북쪽 = 위, 시계 방향)이에요. 지도는 회전하지 않아서 그대로 써요.
+ * 같은 길을 갔다 돌아오는 곳은 가는·오는 화살표가 한자리에 겹쳐 "<>"로 보여서, 그런 곳만 표시해 두고 그릴 때 오른쪽으로 비켜요.
  */
-function directionArrows(path: PathPoint[]): { at: LatLng; deg: number }[] {
+export function directionArrows(path: PathPoint[]): DirectionArrow[] {
   const pts = path.map(([lat, lng]) => ({ lat, lng }))
-  let total = 0
-  for (let i = 1; i < pts.length; i++) total += distanceM(pts[i - 1], pts[i])
+  if (pts.length < 2) return []
+  const m = toMeters(pts[0])
+  const flat = pts.map(m)
+  const along = [0]
+  for (let i = 1; i < pts.length; i++) along.push(along[i - 1] + distanceM(pts[i - 1], pts[i]))
+  const total = along[along.length - 1]
   const gap = Math.max(ARROW_GAP_M, total / MAX_ARROWS)
 
-  const arrows: { at: LatLng; deg: number }[] = []
+  const overlaps = (at: LatLng, s: number) => {
+    const q = m(at)
+    for (let i = 1; i < flat.length; i++) {
+      // 화살표 바로 앞뒤(같은 길의 연속)는 빼고, 멀리 떨어진 다른 부분만 봐요.
+      if (along[i] > s - OVERLAP_SKIP_M && along[i - 1] < s + OVERLAP_SKIP_M) continue
+      if (pointToSegment(q, flat[i - 1], flat[i]) <= OVERLAP_M) return true
+    }
+    return false
+  }
+
+  const arrows: DirectionArrow[] = []
   let next = gap / 2 // 출발 마커와 겹치지 않게 반 간격 뒤에서 시작
-  let walked = 0
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1]
     const b = pts[i]
-    const seg = distanceM(a, b)
+    const seg = along[i] - along[i - 1]
     if (seg === 0) continue
     // 경도 1도는 위도 1도보다 짧아서 cos(위도)를 곱해 화면 방향을 맞춰요.
     const dx = (b.lng - a.lng) * Math.cos((a.lat * Math.PI) / 180)
     const dy = b.lat - a.lat
     const deg = (Math.atan2(dx, dy) * 180) / Math.PI
-    while (next <= walked + seg) {
-      const t = (next - walked) / seg
-      arrows.push({ at: { lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t }, deg })
+    while (next <= along[i]) {
+      const t = (next - along[i - 1]) / seg
+      const at = { lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t }
+      arrows.push({ at, deg, shifted: overlaps(at, next) })
       next += gap
     }
-    walked += seg
   }
   // 도착 바로 앞 화살표는 도착 마커와 겹쳐서 빼요.
   return arrows.filter((ar) => distanceM(ar.at, pts[pts.length - 1]) > gap / 3)
 }
 
-/** 위쪽(북쪽)을 가리키는 흰 화살표를 deg만큼 돌린 아이콘. 경로선(굵기 6) 안에 들어가는 크기예요. */
-const ARROW_SIZE = 14
-const arrowIcon = (deg: number) =>
+/**
+ * 화살표 배지: 흰 원 + 경로 색 꺾쇠. 위쪽(북쪽)을 가리키는 모양을 deg만큼 돌려요.
+ * shifted면 진행 방향 오른쪽으로 SHIFT_PX만큼 비켜요 (우측통행처럼 가는 길·오는 길이 선 양쪽으로 갈라져요).
+ * 화면 픽셀 기준이라 지도를 확대·축소해도 간격이 같아요.
+ */
+const ARROW_ICON = 36
+const ARROW_R = 7
+const SHIFT_PX = 10
+function arrowBadgeSvg(deg: number, shifted: boolean, size = ARROW_ICON) {
+  const c = size / 2
+  const ox = shifted ? SHIFT_PX : 0
+  return (
+    `<g transform="rotate(${deg.toFixed(0)} ${c} ${c}) translate(${c + ox} ${c})">` +
+    `<circle r="${ARROW_R}" fill="#fff" stroke="${ROUTE_COLOR}" stroke-width="1.6"/>` +
+    `<path d="M-3.2 1.8 L0 -1.6 L3.2 1.8" fill="none" stroke="${ROUTE_COLOR}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `</g>`
+  )
+}
+const arrowIcon = (deg: number, shifted: boolean) =>
   svgUrl(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${ARROW_SIZE}" height="${ARROW_SIZE}" viewBox="0 0 14 14">` +
-      `<g transform="rotate(${deg.toFixed(0)} 7 7)">` +
-      `<path d="M3.5 9 L7 5.2 L10.5 9" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>` +
-      `</g></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${ARROW_ICON}" height="${ARROW_ICON}" viewBox="0 0 ${ARROW_ICON} ${ARROW_ICON}">` +
+      arrowBadgeSvg(deg, shifted) +
+      `</svg>`,
   )
 
 /** 마커를 누른 직후에는 지도 누르기(전체 화면 열기)를 무시해요. 같은 손가락 동작이 둘 다 부를 수 있어서요. */
@@ -188,8 +244,8 @@ function TmapCanvas({
         for (const arrow of directionArrows(path)) {
           new T.Marker({
             position: new T.LatLng(arrow.at.lat, arrow.at.lng),
-            icon: arrowIcon(arrow.deg),
-            iconSize: new T.Size(ARROW_SIZE, ARROW_SIZE),
+            icon: arrowIcon(arrow.deg, arrow.shifted),
+            iconSize: new T.Size(ARROW_ICON, ARROW_ICON),
             anchor: 'center',
             map,
           })
@@ -355,16 +411,12 @@ function RouteSketch({ path, places, start, end, type, safetySegments }: Omit<Co
       )}
       {directionArrows(path).map((arrow, i) => {
         const [x, y] = xy(arrow.at)
+        // 그림은 지도보다 작아서 배지를 0.7배로 줄여 그려요.
         return (
-          <path
+          <g
             key={i}
-            d="M-3 2 L0 -1.5 L3 2"
-            transform={`translate(${x} ${y}) rotate(${arrow.deg})`}
-            fill="none"
-            stroke="#fff"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
+            transform={`translate(${x} ${y}) scale(0.7) translate(${-ARROW_ICON / 2} ${-ARROW_ICON / 2})`}
+            dangerouslySetInnerHTML={{ __html: arrowBadgeSvg(arrow.deg, arrow.shifted) }}
           />
         )
       })}
