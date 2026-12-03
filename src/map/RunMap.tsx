@@ -2,9 +2,15 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { LatLng, PathPoint } from '../api/types'
 import type { RunCourse } from '../lib/runTracker'
+import { ARROW_ICON, arrowIcon, directionArrows } from './CourseMap'
 import { loadTmap, type TmapMap, type TmapMarker, type TmapNamespace, type TmapOverlay } from './tmap'
 
-const COURSE_COLOR = '#98c9b0' // 코스 경로는 연하게, 내가 달린 경로를 진하게
+const COURSE_COLOR = '#6fae8f' // 코스 경로는 중간 초록(흰 화살표가 보이게), 내가 달린 경로는 진하게 위에
+/** 뛰는 중에는 갈 방향이 잘 보이게 더 확대해요 (코스 결과 지도는 15). */
+const RUN_ZOOM = 18
+/** 뛰는 중 화살표 간격(m). 확대한 화면에 화살표가 2~3개씩 보이게 촘촘히 둬요. */
+const RUN_ARROW_GAP_M = 100
+const RUN_MAX_ARROWS = 80
 const TRACK_COLOR = '#2f5e48' // --color-accent
 const START_COLOR = '#10241b'
 const ME_COLOR = '#1a73e8'
@@ -85,19 +91,27 @@ export function RunMap({
           center: new T.LatLng(center.lat, center.lng),
           width: '100%',
           height: '100%',
-          zoom: 17,
+          zoom: fitTrack ? 15 : RUN_ZOOM,
           zoomControl: false,
         })
         tmap.current = T
         map.current = m
         if (course) {
-          new T.Polyline({
-            path: course.path.map(([lat, lng]) => new T.LatLng(lat, lng)),
-            strokeColor: COURSE_COLOR,
-            strokeWeight: 8,
-            strokeOpacity: 0.9,
-            map: m,
-          })
+          // 결과 화면 지도와 같은 모양: 흰 테두리 + 경로선 + 선 안의 흰 방향 화살표
+          const line = course.path.map(([lat, lng]) => new T.LatLng(lat, lng))
+          new T.Polyline({ path: line, strokeColor: '#ffffff', strokeWeight: 14, strokeOpacity: 1, map: m })
+          new T.Polyline({ path: line, strokeColor: COURSE_COLOR, strokeWeight: 10, strokeOpacity: 1, map: m })
+          // 완료 화면(전체 보기)은 띄엄띄엄, 뛰는 중(확대)은 촘촘히
+          const arrows = fitTrack ? directionArrows(course.path) : directionArrows(course.path, RUN_ARROW_GAP_M, RUN_MAX_ARROWS)
+          for (const arrow of arrows) {
+            new T.Marker({
+              position: new T.LatLng(arrow.at.lat, arrow.at.lng),
+              icon: arrowIcon(arrow.deg),
+              iconSize: new T.Size(ARROW_ICON, ARROW_ICON),
+              anchor: 'center',
+              map: m,
+            })
+          }
           new T.Marker({
             position: new T.LatLng(course.start.lat, course.start.lng),
             icon: startIcon,
@@ -192,7 +206,7 @@ export function RunMap({
     const m = map.current
     if (!ready || !T || !m || !current || recenterKey === 0) return
     m.setCenter(new T.LatLng(current.lat, current.lng))
-    m.setZoom(17)
+    m.setZoom(RUN_ZOOM)
     // 버튼을 누른 순간에만 옮겨요.
   }, [recenterKey, ready])
 
