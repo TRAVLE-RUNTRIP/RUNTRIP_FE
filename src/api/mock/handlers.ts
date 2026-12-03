@@ -14,6 +14,7 @@ import type {
   SaveRunRequest,
 } from '../types'
 import {
+  MOCK_FEATURED,
   MOCK_LOCATIONS,
   MOCK_PASSWORD,
   MOCK_REASONS,
@@ -164,6 +165,12 @@ export async function mockRequest(method: string, url: string, body: unknown): P
     state.reasonPolls.set(courseId, 0)
     if (req.targetKm === MOCK_REASONS_PENDING_KM) state.reasonsStuck.add(courseId)
     return ok(withSafetyNow(course), 201)
+  }
+
+  // 13. 서울 대표 관광지: 후보 중 6곳을 무작위로
+  if (method === 'GET' && pathname === '/api/places/featured') {
+    const places = [...MOCK_FEATURED].sort(() => Math.random() - 0.5).slice(0, 6)
+    return ok({ places })
   }
 
   // 8. 저장 코스 목록 (/api/courses/{id}보다 먼저 확인)

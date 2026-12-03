@@ -1,6 +1,6 @@
 // API 명세 예시를 바탕으로 만든 mock 데이터예요. 실제 장소·경로가 아니에요.
 import { distanceM } from '../../lib/geo'
-import type { Course, CoursePlace, LatLng, LocationResult, PathPoint, Safety, User } from '../types'
+import type { Course, CoursePlace, FeaturedPlace, LatLng, LocationResult, PathPoint, Safety, User } from '../types'
 
 export const MOCK_USER: User = { userId: 1, nickname: '테스트러너', email: 'test@runtrip.test' }
 export const MOCK_PASSWORD = 'runtrip1234'
@@ -97,6 +97,27 @@ export function buildMockCourse(courseId: number, overrides: Partial<Course> = {
     ...overrides,
   }
 }
+
+// 13. 서울 대표 관광지 mock 후보 (실제 후보는 BE FeaturedPlaceService의 18곳). 사진은 mock이라 없어요.
+export const MOCK_FEATURED: FeaturedPlace[] = [
+  ['T126508', '경복궁', '종로구', '관광 명소'],
+  ['T775394', '광화문광장', '종로구', '자연·공원'],
+  ['T126537', '북촌한옥마을', '종로구', '관광 명소'],
+  ['T129507', '청계천', '중구·종로구', '자연·공원'],
+  ['T126509', '덕수궁', '중구', '관광 명소'],
+  ['T2470006', '동대문디자인플라자(DDP)', '중구', '관광 명소'],
+  ['T128611', '서울숲', '성동구', '자연·공원'],
+  ['T754052', '석촌호수', '송파구', '자연·공원'],
+  ['T1059479', '여의도한강공원', '영등포구', '자연·공원'],
+].map(([placeId, name, district, category]) => ({
+  placeId,
+  name,
+  district,
+  category,
+  imageUrl: null,
+  imageCredit: 'Type1',
+  overview: `${name}의 소개 문장이에요. 실제 서버에서는 TourAPI 개요가 와요. (mock)`,
+}))
 
 /** 야간 경고 (API 명세 A-4 예시 문구) */
 export const MOCK_NIGHT_WARNING = '밤에는 확인된 가로등이 적은 구간이 있어요. 밝은 옷과 라이트를 챙기세요'
