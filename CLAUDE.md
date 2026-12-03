@@ -25,7 +25,7 @@ npm run build && npm run lint
 | --- | --- |
 | `src/api/types.ts` | API 명세 A파트 요청·응답 타입 |
 | `src/api/client.ts` | `request()` 하나로 모든 호출. `RsData`를 풀어 `data`만 돌려주고 실패 시 `ApiError(code, message, status)`. `UNAUTHENTICATED`면 `runtrip:auth-expired` 이벤트 → 로그인으로 |
-| `src/api/endpoints.ts` | API 12개 함수(`api.login` 등). **화면에서 fetch를 직접 쓰지 않아요** |
+| `src/api/endpoints.ts` | API 13개 함수(`api.login` 등). **화면에서 fetch를 직접 쓰지 않아요** |
 | `src/api/mock/` | `VITE_USE_MOCK`이 `false`가 아니면 쓰는 가짜 서버(메모리 상태, 새로고침하면 초기화) |
 | `src/routes/paths.ts` | 화면 주소, 하단 탭 표시 화면, 장소 카드 쿼리 |
 | `src/pages/*.tsx` | 화면 뼈대(auth, course, run, saved). 각 화면 이슈에서 채움 |
@@ -41,7 +41,7 @@ mock 로그인: `test@runtrip.test` / `runtrip1234` (로컬·mock 전용. EC2 �
 | --- | --- | --- | --- |
 | S-01 | 스플래시 (자동으로 로그인으로) | `/` | |
 | S-02 | 로그인 | `/login` | |
-| M-00 | 홈 (서울 관광지 사진 5장 고정 + AI 코스 만들기 / 자유 러닝) | `/home` | ✅ |
+| M-00 | 홈 (AI 코스 만들기 / 자유 러닝 + 서울 대표 관광지 6곳 무작위, 누르면 소개 카드) | `/home` | ✅ |
 | M-10 | 코스 조건 입력 | `/course/new` | |
 | M-11 | 생성 중 (4단계 표시, 실패 화면 포함) | `/course/generating` | |
 | M-12 | 코스 결과 | `/course/result/:courseId` | |
@@ -92,6 +92,7 @@ mock 로그인: `test@runtrip.test` / `runtrip1234` (로컬·mock 전용. EC2 �
 | 10 | `DELETE /api/courses/{id}/saved` | 저장 삭제 (204) |
 | 11 | `POST /api/runs` | 러닝 기록 저장 (같은 runId면 200) |
 | 12 | `GET /api/runs` | 러닝 기록 |
+| 13 | `GET /api/places/featured` | 홈 서울 대표 관광지 (BE #36, 후보 18곳 중 6곳 무작위, `data.places`) |
 
 오류 코드: `UNAUTHENTICATED`(401→로그인), `INVALID_CREDENTIALS`(401, "이메일 또는 비밀번호를 확인해 주세요"), `VALIDATION_ERROR`(400), `OUT_OF_SEOUL`·`DISTANCE_TOO_SHORT`·`DESTINATION_TOO_FAR`·`NO_PLACES`·`NO_MORE_COURSES`(422), `COURSE_NOT_FOUND`·`RESOURCE_NOT_FOUND`(404), `METHOD_NOT_ALLOWED`(405), `GENERATION_TIMEOUT`(504), `SERVER_ERROR`(500). 앱 전용으로 `NETWORK_ERROR`
 
@@ -132,6 +133,7 @@ mock 로그인: `test@runtrip.test` / `runtrip1234` (로컬·mock 전용. EC2 �
 - 진행: #11 구현(`feat#11-jongwon`). 안전 박스는 `src/components/SafetySection.tsx`(M-12·C-03 공용), 등급 색·범례는 `src/lib/safety.ts`. 지도는 평소 초록 경로선 그대로이고 [지도에서 구간 색 보기]를 켜면 `CourseMap`의 `safetySegments`로 경로선을 등급 색으로 바꾸고 왼쪽 위에 범례(이 코스에 나온 등급만)를 띄움. 안내 문구는 3개까지 보이고 [안내 N개 더 보기], 야간(`timeBand: NIGHT`)은 "야간 기준" 표시와 문구를 경고 상자로 강조. [다른 코스 만들기]는 `hasLowSegment`일 때 결과 화면에만(상세에는 다시 만들 조건이 없음). 실제 응답 확인: `walk_score` 등 보행 환경 필드는 아직 없음, 자료 없는 구는 `자료없음` 구간과 "일부 구간은 가로등 자료가 없어…" 문구로 옴, `coverage`+`estimated`가 1이 안 될 수 있음(나머지는 자료없음). mock은 응답 시각으로 주간·야간을 정하고 야간에 경고 문구를 더함. mock 확인: 목표 거리 7km `safety: null`("준비 중"), 9km 점수 null("자료부족"). "주간·야간 기준", "보안등으로 확인 / 큰길이라 조명 추정", 버튼 문구는 기능명세서에 없어 임시
 - 진행: #15 실제 API 확인(`feat#15-jongwon`). 코드 변경 없음. 추천 이유는 코스 생성 직후 첫 조회 PENDING, 두 번째 조회(약 1.2초 뒤) DONE이고 모두 `GEMINI`(개요와 다른 문장이라 카드에 추천 이유·소개 둘 다 보임). 추천 이유 조회 실패는 `api.getReasons`를 임시로 항상 실패하게 바꿔 확인(약 5초 뒤 개요로 대체, 카드는 소개만, 지도·저장·바로 시작 정상, 확인 후 되돌림). 안전 조언은 #11에서 실제 데이터(주간)로 확인. **야간 표시는 18시 이후 실제 서버로 확인 남음**
 - 진행: #12 일부(`feat#12-jongwon`). 안전 비율 칸·막대를 지도 구간 색(초록=보안등 확인, 파랑=큰길 추정)으로. 방향 화살표는 흰 원 배지, 250m 간격·최대 24개, 경로의 다른 부분이 20m 안에 지나가면 진행 방향 오른쪽으로 10px 비켜 그림(`CourseMap.tsx` `directionArrows`). 시연용 **코스 시뮬**: 결과 화면 [코스 시뮬] → `SimSheet`에서 평균 페이스(3'00"~10'00")·배속(1·5·10·20배) → GPS 없이 코스를 따라 달림. `RunDraft.sim`에 시뮬 시계(`runNow`, 배속만큼 빠름)를 두고 기록 안의 시각은 모두 시뮬 시계 기준, 위치는 `simSample`(측정 시간 × 페이스만큼 경로를 따라간 지점). 코스 끝에 닿으면 자동 일시정지. 배포에서도 동작(시연용), 저장하면 실제 서버에 배속이 적용된 시간으로 저장됨. 상세(C-03)에는 아직 없음
+- 진행: #32 홈 서울 대표 관광지 API 연동(`feat#32-jongwon`, BE #36·#37). API 13 `GET /api/places/featured`는 후보 18곳 중 6곳을 무작위로 `data.places`에 줌. 홈 고정 5곳을 `src/components/FeaturedPlaces.tsx`로 교체: 사진·이름(말줄임)·구, 불러오는 동안 자리 표시, 실패 시 영역만 숨김. 누르면 장소 카드와 같은 모양으로 사진·출처·이름·구·분류("기타"는 숨김)·소개(A/B 비교 후 카드 버전으로 결정). 사진 보정은 `PlaceCard.tsx`의 `photoUrl`·`photoCredit`·`PlacePhoto`를 같이 씀. 기능명세서 "5장 고정"과 달라 노션 기능명세서·API 명세 갱신 필요
 - 결정: 안전도에 보행 환경(`walk_score`, `walk_segments`, 보행 경고)을 추가하는 AI 쪽 요청대로 진행하기로 함. #11에서 반영하고, 노션 API 명세 B4·A-5가 고쳐지면 필드 이름과 구간 형식을 맞춤
 
 ## 러닝 측정 기준 (#2 실측, #7에서 적용)

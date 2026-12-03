@@ -183,3 +183,19 @@ export interface RunSummary {
 export interface RunsResponse {
   runs: RunSummary[]
 }
+
+// 13. 서울 대표 관광지 (BE #36). 대표 후보 중 6곳을 요청마다 무작위로 줘요.
+export interface FeaturedPlace {
+  placeId: string
+  name: string
+  /** 구 이름 ("종로구") */
+  district: string
+  category: string
+  imageUrl: string | null
+  /** TourAPI 저작권 유형 코드("Type1" 등)로 와요 */
+  imageCredit: string | null
+  overview: string | null
+}
+export interface FeaturedPlacesResponse {
+  places: FeaturedPlace[]
+}

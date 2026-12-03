@@ -1,8 +1,9 @@
-// API 명세 A-2의 12개 API. 화면은 이 함수만 부르고 fetch를 직접 쓰지 않아요.
+// API 명세 A-2의 12개 API + 13. 서울 대표 관광지(BE #36). 화면은 이 함수만 부르고 fetch를 직접 쓰지 않아요.
 import { request } from './client'
 import type {
   Course,
   CreateCourseRequest,
+  FeaturedPlacesResponse,
   LocationSearchResponse,
   LoginRequest,
   MinDistanceRequest,
@@ -44,4 +45,6 @@ export const api = {
   saveRun: (body: SaveRunRequest) => request<SaveRunResponse>('POST', '/api/runs', { body }),
   /** 12. 러닝 기록 조회 */
   getRuns: () => request<RunsResponse>('GET', '/api/runs'),
+  /** 13. 서울 대표 관광지 (홈, 무작위 6곳) */
+  getFeaturedPlaces: () => request<FeaturedPlacesResponse>('GET', '/api/places/featured'),
 }

@@ -616,9 +616,38 @@ input[aria-invalid='true'] {
 }
 
 .home-place-name {
+  overflow: hidden;
   font-size: 14px;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+
+/* 누르면 소개 카드를 여는 관광지 */
+.home-place-button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+/* 불러오는 동안 이름·구 자리 */
+.home-place-skeleton {
+  width: 70%;
+  height: 12px;
+  margin-top: 4px;
+  border-radius: 6px;
+  background: var(--color-info-bg);
+}
+
+.home-place-caption.home-place-skeleton {
+  width: 45%;
+}
+
 
 .home-place-caption {
   color: var(--color-muted);
