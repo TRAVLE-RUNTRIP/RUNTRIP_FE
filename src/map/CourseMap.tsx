@@ -57,9 +57,12 @@ function endpointPills(start: LatLng, end: LatLng, type: CourseType) {
       ]
 }
 
-/** 화살표 간격. 배지가 촘촘하면 지도가 지저분해서 250m마다, 긴 코스는 간격을 늘려 최대 약 24개. */
-const ARROW_GAP_M = 250
-const MAX_ARROWS = 24
+/** 화살표 간격. T map 앱처럼 띄엄띄엄 400m마다, 긴 코스는 간격을 늘려 최대 약 14개. */
+const ARROW_GAP_M = 400
+const MAX_ARROWS = 14
+/** 경로선 굵기와 흰 테두리 굵기 (T map 앱처럼 선을 굵게, 흰 테두리로 지도와 떨어져 보이게) */
+const ROUTE_WEIGHT = 8
+const CASING_WEIGHT = 12
 /** 이 거리(m) 안에 경로의 다른 부분이 지나가면 "같은 길을 두 번 지나는 곳"으로 봐요 (왕복 구간·교차로). */
 const OVERLAP_M = 20
 /** 바로 앞뒤 구간은 겹침 검사에서 빼요. 굽은 길이 자기 자신과 겹쳐 보이지 않게요. */
@@ -69,8 +72,8 @@ interface DirectionArrow {
   at: LatLng
   /** 화면 기준 각도 (북쪽 = 0, 시계 방향) */
   deg: number
-  /** 같은 길을 두 번 지나는 곳이면 true → 진행 방향 오른쪽으로 비켜 그려요 */
-  shifted: boolean
+  /** 같은 길을 두 번 지나는 곳 (가는·오는 화살표가 한 선 위에 겹쳐요) */
+  overlap: boolean
 }
 
 /** 위도·경도를 이 코스 근처 평면(m)으로 바꿔요. 짧은 거리라 이 정도면 충분해요. */
@@ -91,9 +94,10 @@ function pointToSegment(p: { x: number; y: number }, a: { x: number; y: number }
 /**
  * 경로선을 따라 일정 거리마다 진행 방향 화살표 위치와 각도를 구해요.
  * 각도는 화면 기준(북쪽 = 위, 시계 방향)이에요. 지도는 회전하지 않아서 그대로 써요.
- * 같은 길을 갔다 돌아오는 곳은 가는·오는 화살표가 한자리에 겹쳐 "<>"로 보여서, 그런 곳만 표시해 두고 그릴 때 오른쪽으로 비켜요.
+ * 같은 길을 갔다 돌아오는 곳은 가는·오는 화살표가 한 선 위에 겹쳐 헷갈려서 빼요.
+ * 다만 코스 대부분이 왕복이라 다른 곳에 화살표가 거의 없으면 방향을 알 수 없으니 그대로 둬요.
  */
-export function directionArrows(path: PathPoint[]): DirectionArrow[] {
+export function directionArrows(path: PathPoint[], gapM = ARROW_GAP_M, maxArrows = MAX_ARROWS): DirectionArrow[] {
   const pts = path.map(([lat, lng]) => ({ lat, lng }))
   if (pts.length < 2) return []
   const m = toMeters(pts[0])
@@ -101,7 +105,7 @@ export function directionArrows(path: PathPoint[]): DirectionArrow[] {
   const along = [0]
   for (let i = 1; i < pts.length; i++) along.push(along[i - 1] + distanceM(pts[i - 1], pts[i]))
   const total = along[along.length - 1]
-  const gap = Math.max(ARROW_GAP_M, total / MAX_ARROWS)
+  const gap = Math.max(gapM, total / maxArrows)
 
   const overlaps = (at: LatLng, s: number) => {
     const q = m(at)
@@ -127,36 +131,63 @@ export function directionArrows(path: PathPoint[]): DirectionArrow[] {
     while (next <= along[i]) {
       const t = (next - along[i - 1]) / seg
       const at = { lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t }
-      arrows.push({ at, deg, shifted: overlaps(at, next) })
+      arrows.push({ at, deg, overlap: overlaps(at, next) })
       next += gap
     }
   }
   // 도착 바로 앞 화살표는 도착 마커와 겹쳐서 빼요.
-  return arrows.filter((ar) => distanceM(ar.at, pts[pts.length - 1]) > gap / 3)
+  const shown = arrows.filter((ar) => distanceM(ar.at, pts[pts.length - 1]) > gap / 3)
+  const clear = shown.filter((ar) => !ar.overlap)
+  const regular = clear.length >= MIN_CLEAR_ARROWS ? clear : shown
+
+  // 출발에서 어느 쪽으로 가는지는 꼭 보여줘요. 순환 코스는 도착(=출발 자리)으로 들어오는 방향도 보여줘요.
+  const arrowAt = (s: number): DirectionArrow => {
+    const i = Math.max(1, along.findIndex((d) => d >= s))
+    const a = pts[i - 1]
+    const b = pts[i]
+    const seg = along[i] - along[i - 1]
+    const t = seg === 0 ? 0 : (s - along[i - 1]) / seg
+    const deg = (Math.atan2((b.lng - a.lng) * Math.cos((a.lat * Math.PI) / 180), b.lat - a.lat) * 180) / Math.PI
+    return { at: { lat: a.lat + (b.lat - a.lat) * t, lng: a.lng + (b.lng - a.lng) * t }, deg, overlap: false }
+  }
+  const edge = Math.min(EDGE_ARROW_M, total / 4)
+  const fixed = [arrowAt(edge)]
+  const loop = distanceM(pts[0], pts[pts.length - 1]) <= SAME_PLACE_M
+  if (loop && total > edge * 3) {
+    const end = arrowAt(total - edge)
+    // 나가는 길과 들어오는 길이 같은 길이면 두 화살표가 한자리에서 반대를 가리켜 헷갈려서, 출발 쪽만 둬요.
+    const sameRoad = distanceM(end.at, fixed[0].at) < OVERLAP_M * 2
+    if (!sameRoad) fixed.push(end)
+  }
+  // 고정 화살표 바로 옆 일반 화살표는 겹쳐 보여서 빼요.
+  const rest = regular.filter((ar) => fixed.every((f) => distanceM(ar.at, f.at) > gap / 2))
+  return [...fixed, ...rest]
 }
 
+/** 겹치지 않는 곳 화살표가 이보다 적으면 겹치는 곳 화살표도 남겨요. */
+const MIN_CLEAR_ARROWS = 3
+/** 출발 뒤·도착 앞 고정 화살표 위치(m). 출발·도착 마커에 가리지 않을 만큼 떨어뜨려요. */
+const EDGE_ARROW_M = 70
+
 /**
- * 화살표 배지: 흰 원 + 경로 색 꺾쇠. 위쪽(북쪽)을 가리키는 모양을 deg만큼 돌려요.
- * shifted면 진행 방향 오른쪽으로 SHIFT_PX만큼 비켜요 (우측통행처럼 가는 길·오는 길이 선 양쪽으로 갈라져요).
- * 화면 픽셀 기준이라 지도를 확대·축소해도 간격이 같아요.
+ * T map 앱처럼 경로선 안에 들어가는 흰 꺾쇠. 위쪽(북쪽)을 가리키는 모양을 deg만큼 돌려요.
+ * 아주 옅은 그림자를 둬서 밝은 색(안전 구간 노랑 등) 위에서도 보이게 해요.
  */
-const ARROW_ICON = 36
-const ARROW_R = 7
-const SHIFT_PX = 10
-function arrowBadgeSvg(deg: number, shifted: boolean, size = ARROW_ICON) {
+export const ARROW_ICON = 16
+function arrowSvg(deg: number, size = ARROW_ICON) {
   const c = size / 2
-  const ox = shifted ? SHIFT_PX : 0
+  const chevron = 'M-3.6 2 L0 -1.8 L3.6 2'
   return (
-    `<g transform="rotate(${deg.toFixed(0)} ${c} ${c}) translate(${c + ox} ${c})">` +
-    `<circle r="${ARROW_R}" fill="#fff" stroke="${ROUTE_COLOR}" stroke-width="1.6"/>` +
-    `<path d="M-3.2 1.8 L0 -1.6 L3.2 1.8" fill="none" stroke="${ROUTE_COLOR}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `<g transform="rotate(${deg.toFixed(0)} ${c} ${c}) translate(${c} ${c})">` +
+    `<path d="${chevron}" fill="none" stroke="rgba(0,0,0,0.25)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `<path d="${chevron}" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>` +
     `</g>`
   )
 }
-const arrowIcon = (deg: number, shifted: boolean) =>
+export const arrowIcon = (deg: number) =>
   svgUrl(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${ARROW_ICON}" height="${ARROW_ICON}" viewBox="0 0 ${ARROW_ICON} ${ARROW_ICON}">` +
-      arrowBadgeSvg(deg, shifted) +
+      arrowSvg(deg) +
       `</svg>`,
   )
 
@@ -214,7 +245,7 @@ function TmapCanvas({
         new l.T.Polyline({
           path: line.map(([lat, lng]) => new l.T.LatLng(lat, lng)),
           strokeColor: safetyGradeColor(segments[i].grade),
-          strokeWeight: 6,
+          strokeWeight: ROUTE_WEIGHT,
           strokeOpacity: 0.95,
           map: l.map,
         }),
@@ -238,13 +269,15 @@ function TmapCanvas({
         })
         type Listenable = { addListener?: (event: string, fn: () => void) => void }
 
-        const route = new T.Polyline({ path: path.map(toLatLng), strokeColor: ROUTE_COLOR, strokeWeight: 6, strokeOpacity: 0.9, map })
+        // 흰 테두리를 먼저 깔고 그 위에 경로선 (안전 구간 색을 켜도 테두리는 그대로)
+        new T.Polyline({ path: path.map(toLatLng), strokeColor: '#ffffff', strokeWeight: CASING_WEIGHT, strokeOpacity: 1, map })
+        const route = new T.Polyline({ path: path.map(toLatLng), strokeColor: ROUTE_COLOR, strokeWeight: ROUTE_WEIGHT, strokeOpacity: 1, map })
         layers.current = { T, map, route, routeShown: true, safety: [] }
         applySafety()
         for (const arrow of directionArrows(path)) {
           new T.Marker({
             position: new T.LatLng(arrow.at.lat, arrow.at.lng),
-            icon: arrowIcon(arrow.deg, arrow.shifted),
+            icon: arrowIcon(arrow.deg),
             iconSize: new T.Size(ARROW_ICON, ARROW_ICON),
             anchor: 'center',
             map,
@@ -394,6 +427,7 @@ function RouteSketch({ path, places, start, end, type, safetySegments }: Omit<Co
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="코스 모양 (지도를 불러오지 못했어요)">
+      <polyline points={toPoints(path)} fill="none" stroke="#fff" strokeWidth="10" strokeLinejoin="round" strokeLinecap="round" />
       {safetySegments && safetySegments.length > 0 ? (
         safetySegments.map((seg, i) => (
           <polyline
@@ -401,22 +435,22 @@ function RouteSketch({ path, places, start, end, type, safetySegments }: Omit<Co
             points={toPoints(segmentPath(path, seg))}
             fill="none"
             stroke={safetyGradeColor(seg.grade)}
-            strokeWidth="5"
+            strokeWidth="6"
             strokeLinejoin="round"
             strokeLinecap="round"
           />
         ))
       ) : (
-        <polyline points={toPoints(path)} fill="none" stroke={ROUTE_COLOR} strokeWidth="5" strokeLinejoin="round" strokeLinecap="round" />
+        <polyline points={toPoints(path)} fill="none" stroke={ROUTE_COLOR} strokeWidth="6" strokeLinejoin="round" strokeLinecap="round" />
       )}
       {directionArrows(path).map((arrow, i) => {
         const [x, y] = xy(arrow.at)
-        // 그림은 지도보다 작아서 배지를 0.7배로 줄여 그려요.
+        // 그림은 지도보다 작아서 화살표를 0.8배로 줄여 그려요.
         return (
           <g
             key={i}
-            transform={`translate(${x} ${y}) scale(0.7) translate(${-ARROW_ICON / 2} ${-ARROW_ICON / 2})`}
-            dangerouslySetInnerHTML={{ __html: arrowBadgeSvg(arrow.deg, arrow.shifted) }}
+            transform={`translate(${x} ${y}) scale(0.8) translate(${-ARROW_ICON / 2} ${-ARROW_ICON / 2})`}
+            dangerouslySetInnerHTML={{ __html: arrowSvg(arrow.deg) }}
           />
         )
       })}
